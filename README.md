@@ -2,7 +2,7 @@
 
 # Prompt Mini v3.1 — Execution Guard
 
-**v3.1.0** · **MIT License** · **Agent Plugins 1.1** · **Python 3.10+ stdlib only** · **Zero external dependencies**
+**v3.1.1** · **MIT License** · **Agent Plugins 1.1** · **Python 3.10+ stdlib only** · **Zero external dependencies**
 
 > **Stop rewriting prompts on Turn 0. Guard execution deterministically instead.**
 
@@ -49,14 +49,14 @@ flowchart LR
 | --- | --- |
 | [`core/gate.py`](core/gate.py) | Unicode-safe deterministic classifier (`no_tools`, `read_only`, `strict_format`, `no_exec`, `routine`, `workspace`) and factual runtime discovery (test runner + Chrome path). Emits `""` on routine and plain coding turns. |
 | [`core/verifier_engine.py`](core/verifier_engine.py) | Safe static checks (`O_NOFOLLOW`, strict JSON duplicate-key + `parse_constant`, CSV rectangularity, `BalancedHTML`, `py_compile`), Chrome DOM smoke checks, auto-discovered test runner, and segment-safe `is_forbidden_execution()`. |
-| [`core/hook_cli.py`](core/hook_cli.py) | Crash-safe cross-host CLI (`--host ap11\|codex\|claude\|antigravity`). Handles Antigravity PascalCase `args["Path"]`, `READ_ONLY_TOOLS` allow-list, Codex `apply_patch` patch headers (`Add`/`Update`/`Delete File`, `Move to`) from dict/string `tool_input`, `.disabled` / `PROMPT_MINI_V3_DISABLED=1`, and `MAX_STOP_BLOCKS = 2`. |
+| [`core/hook_cli.py`](core/hook_cli.py) | Crash-safe cross-host CLI (`--host ap11\|codex\|claude\|antigravity\|cursor\|gemini\|hermes`). Handles Antigravity PascalCase `args["Path"]`, `READ_ONLY_TOOLS` allow-list, Codex/Hermes `apply_patch`/`patch` headers and replace-mode `path`, `filePath`/`target_file`/`absolute_path`/`workspace_roots`/`conversation_id`, multimodal Hermes `extra.user_message`, trailing punctuation stripping for `no_exec_targets`, valid silent JSON fallbacks (`{}` for Hermes, `{"continue": true}` for Cursor `beforeSubmitPrompt`), `.disabled` / `PROMPT_MINI_V3_DISABLED=1`, and `MAX_STOP_BLOCKS = 2`. |
 | [`plugin.json`](plugin.json) + [`hooks.json`](hooks.json) | Portable **Agent Plugins 1.1** bundle (`additional_context`, `decision: "deny"\|"allow"`, `Stop` `decision: "continue"`). |
 | [`manifests/antigravity-hooks.json`](manifests/antigravity-hooks.json) | Native Antigravity manifest with narrowed `PostToolUse` matcher (`edit_file\|write_file\|write_to_file\|replace_file_content\|multi_replace_file_content\|run_command`) and `PreInvocation` pending-note drain. |
 | [`manifests/codex-hooks.json`](manifests/codex-hooks.json) | Native Codex manifest matching `Bash\|apply_patch` with `--host codex`. |
 | [`skills/prompt-mini-v3/SKILL.md`](skills/prompt-mini-v3/SKILL.md) | Concise `122`-word opt-in manual skill. |
-| [`install_v3.py`](install_v3.py) | Dry-run-by-default, reversible installer (`codex`, `antigravity`, `ap11`) with legacy v1 cleanup/disable, unrelated-hook preservation, symlink-chain refusal (`--skills-dir` / `--no-skill`), stable `python3` detection, zero-touch `disable`/`enable`, and byte-exact `backup.json` rollback. |
+| [`install_v3.py`](install_v3.py) | Dry-run-by-default, reversible installer (`codex`, `antigravity`, `claude`, `cursor`, `gemini`, `opencode`, `hermes`, `ap11`) with in-place legacy v1 cleanup/disable, unrelated-hook preservation, symlink-chain refusal (`--skills-dir` / `--no-skill`), stable `python3` detection, surgical line-preserving YAML updates for Hermes, zero-touch `disable`/`enable`, and byte-exact `backup.json` rollback. |
 | [`build_dist.py`](build_dist.py) | Deterministic local packager (`ZIP_STORED`, fixed timestamp, Unix perms, internal `SHA256SUMS`, atomic writes). |
-| [`tests/test_release_v3.py`](tests/test_release_v3.py) | Unit, schema, Antigravity `args.Path`, Codex `apply_patch`, disable-marker, symlink-refusal, and rollback lifecycle tests (`8/8 OK`). |
+| [`tests/test_release_v3.py`](tests/test_release_v3.py) | Unit, schema, Antigravity `args.Path`, Codex `apply_patch`, Cursor/Gemini/Hermes wire-format, multi-host install/status/rollback, disable-marker, and symlink-refusal lifecycle tests (`11/11 OK`). |
 
 ---
 

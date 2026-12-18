@@ -38,7 +38,7 @@ def run_cli(script: Path, args: list[str], stdin: str | dict | None = None, *, e
 class TestReleaseV3Core(unittest.TestCase):
     def test_manifests_and_narrowed_antigravity_matcher(self):
         plugin = json.loads((REL_DIR / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "3.1.0")
+        self.assertEqual(plugin["version"], "3.1.1")
         self.assertEqual(plugin["hooks"], "hooks.json")
 
         ap11 = json.loads((REL_DIR / "hooks.json").read_text(encoding="utf-8"))
