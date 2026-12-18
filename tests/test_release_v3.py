@@ -505,6 +505,332 @@ class TestReleaseV3Installer(unittest.TestCase):
             self.assertEqual(json.loads(out)["note"], "exact_backup_restored")
             self.assertEqual(hooks_file.read_bytes(), orig_bytes)
 
+    def test_cursor_gemini_hermes_wire_formats(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            ws = Path(tmp) / "ws"
+            ws.mkdir()
+            (ws / "notes.md").write_text("# Original\n", encoding="utf-8")
+            (ws / "bad.py").write_text("def broken(:\n", encoding="utf-8")
+            env = {"TMPDIR": tmp}
+            cli = CORE_DIR / "hook_cli.py"
+
+            # Cursor
+            rc, out, _ = run_cli(cli, ["--host", "cursor", "user-prompt-submit"], {
+                "conversation_id": "cur-rt", "workspace_roots": [str(ws)], "prompt": "What is 2+2?",
+            }, env=env)
+            self.assertEqual((rc, json.loads(out)), (0, {"continue": True}))
+
+            rc, out, _ = run_cli(cli, ["--host", "cursor", "user-prompt-submit"], {
+                "conversation_id": "cur-ro", "workspace_roots": [str(ws)],
+                "prompt": "Read-only audit of notes.md. Do not modify files. Never execute danger.sh.",
+            }, env=env)
+            self.assertEqual(rc, 0)
+            cur_u = json.loads(out)
+            self.assertTrue(cur_u["continue"])
+            self.assertIn("Read-Only", cur_u["additional_context"])
+
+            rc, out, _ = run_cli(cli, ["--host", "cursor", "pre-tool-use"], {
+                "conversation_id": "cur-ro", "workspace_roots": [str(ws)], "command": "./danger.sh",
+            }, env=env)
+            self.assertEqual(rc, 0)
+            cur_deny = json.loads(out)
+            self.assertEqual(cur_deny["permission"], "deny")
+            self.assertIn("danger.sh", cur_deny["agent_message"])
+            self.assertEqual(cur_deny["user_message"], cur_deny["agent_message"])
+
+            rc, out, _ = run_cli(cli, ["--host", "cursor", "post-tool-use"], {
+                "conversation_id": "cur-ro", "workspace_roots": [str(ws)],
+                "tool_name": "Write", "tool_input": {"filePath": str(ws / "bad.py")},
+            }, env=env)
+            self.assertEqual(rc, 0)
+            self.assertIn("STATIC CHECK FAILED (bad.py)", json.loads(out)["additional_context"])
+
+            (ws / "notes.md").write_text("# Altered\n", encoding="utf-8")
+            rc, out, _ = run_cli(cli, ["--host", "cursor", "stop"], {
+                "conversation_id": "cur-ro", "workspace_roots": [str(ws)],
+            }, env=env)
+            self.assertEqual(rc, 0)
+            self.assertIn("notes.md", json.loads(out)["followup_message"])
+            (ws / "notes.md").write_text("# Original\n", encoding="utf-8")
+
+            # Disabled cursor user-prompt-submit must still emit {"continue": true}
+            rc, out, _ = run_cli(cli, ["--host", "cursor", "user-prompt-submit"], {
+                "conversation_id": "cur-d", "workspace_roots": [str(ws)], "prompt": "No tools.",
+            }, env={"TMPDIR": tmp, "PROMPT_MINI_V3_DISABLED": "1"})
+            self.assertEqual((rc, json.loads(out)), (0, {"continue": True}))
+
+            # Gemini CLI
+            rc, out, _ = run_cli(cli, ["--host", "gemini", "user-prompt-submit"], {
+                "session_id": "gem-ro", "cwd": str(ws),
+                "prompt": "Read-only audit of notes.md. Do not modify files.",
+            }, env=env)
+            self.assertEqual(rc, 0)
+            gem_u = json.loads(out)["hookSpecificOutput"]
+            self.assertEqual(gem_u["hookEventName"], "BeforeAgent")
+            self.assertIn("Read-Only", gem_u["additionalContext"])
+
+            rc, out, _ = run_cli(cli, ["--host", "gemini", "pre-tool-use"], {
+                "session_id": "gem-ro", "cwd": str(ws),
+                "tool_name": "replace", "tool_input": {"target_file": str(ws / "notes.md")},
+            }, env=env)
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out)["decision"], "deny")
+
+            rc, out, _ = run_cli(cli, ["--host", "gemini", "post-tool-use"], {
+                "session_id": "gem-ro", "cwd": str(ws),
+                "tool_name": "write_file", "tool_input": {"absolute_path": str(ws / "bad.py")},
+            }, env=env)
+            self.assertEqual(rc, 0)
+            gem_p = json.loads(out)["hookSpecificOutput"]
+            self.assertEqual(gem_p["hookEventName"], "AfterTool")
+            self.assertIn("STATIC CHECK FAILED (bad.py)", gem_p["additionalContext"])
+
+            (ws / "notes.md").write_text("# Altered\n", encoding="utf-8")
+            rc, out, _ = run_cli(cli, ["--host", "gemini", "stop"], {
+                "session_id": "gem-ro", "cwd": str(ws),
+            }, env=env)
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out)["decision"], "deny")
+            (ws / "notes.md").write_text("# Original\n", encoding="utf-8")
+
+            # Hermes (always emits valid JSON on user-prompt-submit and pre-tool-use)
+            rc, out, _ = run_cli(cli, ["--host", "hermes", "user-prompt-submit"], {
+                "session_id": "hm-rt", "cwd": str(ws),
+                "extra": {"user_message": [{"type": "text", "text": "What is 2+2?"}]},
+            }, env=env)
+            self.assertEqual((rc, json.loads(out)), (0, {}))
+
+            rc, out, _ = run_cli(cli, ["--host", "hermes", "user-prompt-submit"], {
+                "session_id": "hm-ro", "cwd": str(ws),
+                "extra": {"user_message": [{"type": "text", "text": "Read-only audit of notes.md. Do not modify files."}]},
+            }, env=env)
+            self.assertEqual(rc, 0)
+            self.assertIn("Read-Only", json.loads(out)["context"])
+
+            # Replace-mode patch with direct path
+            rc, out, _ = run_cli(cli, ["--host", "hermes", "pre-tool-use"], {
+                "session_id": "hm-ro", "cwd": str(ws),
+                "tool_name": "patch", "tool_input": {"path": str(ws / "notes.md"), "old_string": "a", "new_string": "b"},
+            }, env=env)
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out)["decision"], "block")
+
+            # V4A patch text
+            rc, out, _ = run_cli(cli, ["--host", "hermes", "pre-tool-use"], {
+                "session_id": "hm-ro", "cwd": str(ws),
+                "tool_name": "patch", "tool_input": {"patch": "*** Begin Patch\n*** Update File: notes.md\n*** End Patch"},
+            }, env=env)
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out)["decision"], "block")
+
+            # Allowed read_file returns {}
+            rc, out, _ = run_cli(cli, ["--host", "hermes", "pre-tool-use"], {
+                "session_id": "hm-ro", "cwd": str(ws),
+                "tool_name": "read_file", "tool_input": {"path": str(ws / "notes.md")},
+            }, env=env)
+            self.assertEqual((rc, json.loads(out)), (0, {}))
+
+            # Disabled Hermes still emits valid JSON {}
+            for act in ("user-prompt-submit", "pre-tool-use"):
+                rc, out, _ = run_cli(cli, ["--host", "hermes", act], {
+                    "session_id": "hm-d", "cwd": str(ws), "extra": {"user_message": "No tools."},
+                }, env={"TMPDIR": tmp, "PROMPT_MINI_V3_DISABLED": "1"})
+                self.assertEqual((rc, json.loads(out)), (0, {}))
+
+    def test_multi_host_install_status_and_rollback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            # 1. Claude Code
+            cl = root / "claude"
+            cl.mkdir()
+            cl_cfg = cl / "settings.json"
+            cl_orig = {
+                "model": "claude-opus-5-5",
+                "enabledPlugins": {"prompt-mini@nidhinjs-marketplace": False},
+                "hooks": {
+                    "UserPromptSubmit": [{"hooks": [{"type": "command", "command": "'/sr/skillrouter-hint' claude", "timeout": 5}]}],
+                    "PreToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "'/sr/skillrouter-hint' claude gate", "timeout": 5}]}],
+                    "PostToolUse": [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": "'/sr/skillrouter-hint' claude tool", "timeout": 5}]}],
+                    "Stop": [{"hooks": [{"type": "command", "command": "'/sr/skillrouter-hint' claude stop", "timeout": 5}]}],
+                },
+            }
+            cl_bytes = (json.dumps(cl_orig, indent=2) + "\n").encode("utf-8")
+            cl_cfg.write_bytes(cl_bytes)
+
+            rc, out, _ = run_cli(INSTALLER, ["install", "--target", "claude", "--profile", str(cl), "--no-skill"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(cl_cfg.read_bytes(), cl_bytes)
+            rc, out, _ = run_cli(INSTALLER, ["install", "--target", "claude", "--profile", str(cl), "--no-skill", "--apply"])
+            self.assertEqual(rc, 0)
+            cl_new = json.loads(cl_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(cl_new["model"], "claude-opus-5-5")
+            self.assertEqual(cl_new["enabledPlugins"], cl_orig["enabledPlugins"])
+            self.assertTrue(any("skillrouter-hint" in g["hooks"][0]["command"] for g in cl_new["hooks"]["UserPromptSubmit"]))
+            self.assertTrue(any("hook_cli.py --host claude user-prompt-submit" in g["hooks"][0]["command"] for g in cl_new["hooks"]["UserPromptSubmit"]))
+            rc, st, _ = run_cli(INSTALLER, ["status", "--target", "claude", "--profile", str(cl)])
+            self.assertEqual((rc, json.loads(st)["hooks_registered"]), (0, True))
+            rc, out, _ = run_cli(INSTALLER, ["install", "--target", "claude", "--profile", str(cl), "--no-skill", "--apply"])
+            self.assertFalse(json.loads(out)["changed"])
+            rc, out, _ = run_cli(INSTALLER, ["rollback", "--target", "claude", "--profile", str(cl), "--apply"])
+            self.assertEqual((rc, json.loads(out)["note"]), (0, "exact_backup_restored"))
+            self.assertEqual(cl_cfg.read_bytes(), cl_bytes)
+
+            # 2. Cursor (flat schema, replaces v1 in-place, preserves version: 1 + skillrouter-hint)
+            cu = root / "cursor"
+            cu.mkdir()
+            cu_cfg = cu / "hooks.json"
+            cu_orig = {
+                "version": 1,
+                "hooks": {
+                    "beforeSubmitPrompt": [
+                        {"command": "'/sr/skillrouter-hint' cursor"},
+                        {"command": "/opt/homebrew/bin/python3 /old/.local/share/prompt-mini/hook.py cursor", "timeout": 5},
+                    ],
+                    "preToolUse": [{"command": "'/sr/skillrouter-hint' cursor gate", "matcher": "Shell", "timeout": 5}],
+                    "postToolUse": [{"command": "'/sr/skillrouter-hint' cursor tool", "matcher": "Shell", "timeout": 5}],
+                    "stop": [{"command": "'/sr/skillrouter-hint' cursor stop", "timeout": 5, "loop_limit": 1}],
+                },
+            }
+            cu_bytes = (json.dumps(cu_orig, indent=2) + "\n").encode("utf-8")
+            cu_cfg.write_bytes(cu_bytes)
+            rc, _, _ = run_cli(INSTALLER, ["install", "--target", "cursor", "--profile", str(cu), "--no-skill", "--apply"])
+            self.assertEqual(rc, 0)
+            cu_new = json.loads(cu_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(cu_new["version"], 1)
+            bsp = [e["command"] for e in cu_new["hooks"]["beforeSubmitPrompt"]]
+            self.assertIn("skillrouter-hint", bsp[0])
+            self.assertIn("hook_cli.py", bsp[1])
+            self.assertFalse(any("prompt-mini/hook.py" in c for c in bsp))
+            self.assertEqual(cu_new["hooks"]["stop"][-1]["loop_limit"], 2)
+            rc, st, _ = run_cli(INSTALLER, ["status", "--target", "cursor", "--profile", str(cu)])
+            self.assertEqual((rc, json.loads(st)["hooks_registered"]), (0, True))
+            rc, out, _ = run_cli(INSTALLER, ["rollback", "--target", "cursor", "--profile", str(cu), "--apply"])
+            self.assertEqual((rc, json.loads(out)["note"]), (0, "exact_backup_restored"))
+            self.assertEqual(cu_cfg.read_bytes(), cu_bytes)
+
+            # 3. Gemini CLI (ms timeouts, replaces v1, preserves mcpServers & codebase-memory-mcp)
+            gm = root / "gemini"
+            gm.mkdir()
+            gm_cfg = gm / "settings.json"
+            gm_orig = {
+                "mcpServers": {"skillrouter": {"command": "node"}},
+                "hooks": {
+                    "BeforeAgent": [
+                        {"hooks": [{"type": "command", "command": "'/sr/skillrouter-hint' gemini", "timeout": 5000}]},
+                        {"hooks": [{"type": "command", "command": "/opt/homebrew/bin/python3 /old/.local/share/prompt-mini/hook.py gemini", "timeout": 5000}]},
+                    ],
+                    "AfterTool": [{"matcher": "read_file", "hooks": [{"type": "command", "command": "cbm", "timeout": 5000}]}],
+                },
+            }
+            gm_bytes = (json.dumps(gm_orig, indent=2) + "\n").encode("utf-8")
+            gm_cfg.write_bytes(gm_bytes)
+            rc, _, _ = run_cli(INSTALLER, ["install", "--target", "gemini", "--profile", str(gm), "--no-skill", "--apply"])
+            self.assertEqual(rc, 0)
+            gm_new = json.loads(gm_cfg.read_text(encoding="utf-8"))
+            self.assertEqual(gm_new["mcpServers"], gm_orig["mcpServers"])
+            ba = gm_new["hooks"]["BeforeAgent"]
+            self.assertIn("skillrouter-hint", ba[0]["hooks"][0]["command"])
+            self.assertIn("hook_cli.py", ba[1]["hooks"][0]["command"])
+            self.assertEqual(ba[1]["hooks"][0]["timeout"], 5000)
+            self.assertEqual(gm_new["hooks"]["AfterTool"][-1]["hooks"][0]["timeout"], 10000)
+            self.assertEqual(gm_new["hooks"]["AfterAgent"][-1]["hooks"][0]["timeout"], 30000)
+            self.assertFalse(any("prompt-mini/hook.py" in g["hooks"][0]["command"] for g in ba))
+            rc, st, _ = run_cli(INSTALLER, ["status", "--target", "gemini", "--profile", str(gm)])
+            self.assertEqual((rc, json.loads(st)["hooks_registered"]), (0, True))
+            rc, out, _ = run_cli(INSTALLER, ["rollback", "--target", "gemini", "--profile", str(gm), "--apply"])
+            self.assertEqual((rc, json.loads(out)["note"]), (0, "exact_backup_restored"))
+            self.assertEqual(gm_cfg.read_bytes(), gm_bytes)
+
+            # 4. OpenCode plugin (leaves opencode.json untouched)
+            oc = root / "opencode"
+            oc.mkdir()
+            oc_json = oc / "opencode.json"
+            oc_json_bytes = b'{"theme": "dark"}\n'
+            oc_json.write_bytes(oc_json_bytes)
+            rc, _, _ = run_cli(INSTALLER, ["install", "--target", "opencode", "--profile", str(oc), "--no-skill", "--apply"])
+            self.assertEqual(rc, 0)
+            plugin_js = oc / "plugins" / "prompt-mini-v3.js"
+            self.assertTrue(plugin_js.is_file())
+            self.assertEqual(oc_json.read_bytes(), oc_json_bytes)
+            chk = subprocess.run(["node", "--check", str(plugin_js)], capture_output=True, text=True)
+            self.assertEqual(chk.returncode, 0, chk.stderr)
+            rc, st, _ = run_cli(INSTALLER, ["status", "--target", "opencode", "--profile", str(oc)])
+            self.assertEqual((rc, json.loads(st)["hooks_registered"]), (0, True))
+            rc, out, _ = run_cli(INSTALLER, ["rollback", "--target", "opencode", "--profile", str(oc), "--apply"])
+            self.assertEqual((rc, json.loads(out)["note"]), (0, "exact_backup_restored"))
+            self.assertFalse(plugin_js.exists())
+            self.assertEqual(oc_json.read_bytes(), oc_json_bytes)
+
+            # 5. Hermes (surgical YAML edit, NEVER touches shell-hooks-allowlist.json)
+            hm = root / "hermes"
+            hm.mkdir()
+            allowlist = hm / "shell-hooks-allowlist.json"
+            allow_bytes = b'{"approved": ["sentinel"]}\n'
+            allowlist.write_bytes(allow_bytes)
+            hm_cfg = hm / "config.yaml"
+            hm_orig = (
+                "bot_peers:\n"
+                "  vps:\n"
+                "    url: http://127.0.0.1:18640\n"
+                "hooks:\n"
+                "  pre_llm_call:\n"
+                "    - command: '''/sr/skillrouter-hint'' hermes'\n"
+                "      timeout: 5\n"
+                "    - command: /opt/homebrew/bin/python3 /old/.local/share/prompt-mini/hook.py hermes\n"
+                "      timeout: 5\n"
+                "  pre_tool_call:\n"
+                "    - matcher: ^(?:terminal|write_file)$\n"
+                "      command: '''/sr/skillrouter-hint'' hermes gate'\n"
+                "      timeout: 5\n"
+                "  post_llm_call:\n"
+                "    - command: '''/sr/skillrouter-hint'' hermes decision'\n"
+                "      timeout: 5\n"
+                "telemetry:\n"
+                "  enabled: false\n"
+            ).encode("utf-8")
+            hm_cfg.write_bytes(hm_orig)
+            rc, _, _ = run_cli(INSTALLER, ["install", "--target", "hermes", "--profile", str(hm), "--no-skill"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(hm_cfg.read_bytes(), hm_orig)
+            rc, _, _ = run_cli(INSTALLER, ["install", "--target", "hermes", "--profile", str(hm), "--no-skill", "--apply"])
+            self.assertEqual(rc, 0)
+            hm_text = hm_cfg.read_text(encoding="utf-8")
+            self.assertNotIn("prompt-mini/hook.py", hm_text)
+            self.assertIn("skillrouter-hint'' hermes", hm_text)
+            self.assertIn("skillrouter-hint'' hermes gate", hm_text)
+            self.assertIn("skillrouter-hint'' hermes decision", hm_text)
+            self.assertIn("hook_cli.py --host hermes user-prompt-submit", hm_text)
+            self.assertIn("hook_cli.py --host hermes pre-tool-use", hm_text)
+            self.assertIn("bot_peers:\n  vps:", hm_text)
+            self.assertIn("telemetry:\n  enabled: false\n", hm_text)
+            self.assertEqual(allowlist.read_bytes(), allow_bytes)
+            rc, st, _ = run_cli(INSTALLER, ["status", "--target", "hermes", "--profile", str(hm)])
+            self.assertEqual((rc, json.loads(st)["hooks_registered"]), (0, True))
+            rc, out, _ = run_cli(INSTALLER, ["install", "--target", "hermes", "--profile", str(hm), "--no-skill", "--apply"])
+            self.assertFalse(json.loads(out)["changed"])
+
+            # Surgical uninstall after concurrent edit keeps unrelated lines
+            hm_cfg.write_text(hm_text + "# concurrent edit\n", encoding="utf-8")
+            rc, out, _ = run_cli(INSTALLER, ["uninstall", "--target", "hermes", "--profile", str(hm), "--apply"])
+            self.assertEqual((rc, json.loads(out)["note"]), (0, "surgical_remove_preserved_concurrent_edits"))
+            hm_after = hm_cfg.read_text(encoding="utf-8")
+            self.assertNotIn("prompt-mini-v3/core/hook_cli.py", hm_after)
+            self.assertIn("skillrouter-hint'' hermes gate", hm_after)
+            self.assertIn("# concurrent edit\n", hm_after)
+            self.assertEqual(allowlist.read_bytes(), allow_bytes)
+
+            # Reinstall onto YAML with no hooks: block and exact rollback
+            hm_min = root / "hermes_min"
+            hm_min.mkdir()
+            (hm_min / "config.yaml").write_text("model: test\n", encoding="utf-8")
+            rc, _, _ = run_cli(INSTALLER, ["install", "--target", "hermes", "--profile", str(hm_min), "--no-skill", "--apply"])
+            self.assertEqual(rc, 0)
+            self.assertIn("hooks:\n  pre_llm_call:", (hm_min / "config.yaml").read_text(encoding="utf-8"))
+            rc, out, _ = run_cli(INSTALLER, ["rollback", "--target", "hermes", "--profile", str(hm_min), "--apply"])
+            self.assertEqual((rc, json.loads(out)["note"]), (0, "exact_backup_restored"))
+            self.assertEqual((hm_min / "config.yaml").read_text(encoding="utf-8"), "model: test\n")
+
 
 if __name__ == "__main__":
     unittest.main()
