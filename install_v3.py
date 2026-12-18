@@ -147,12 +147,15 @@ def _is_v1_entry(entry: object) -> bool:
     return V1_MARKER in str(entry.get("command", ""))
 
 
-def _strip_codex_entries(doc: dict, *, remove_v1: bool, remove_v3: bool) -> tuple[dict, bool]:
+def _strip_codex_entries_with_positions(
+    doc: dict, *, remove_v1: bool, remove_v3: bool
+) -> tuple[dict, bool, dict[str, int]]:
     hooks = doc.get("hooks")
     if not isinstance(hooks, dict):
-        return doc, False
+        return doc, False, {}
     out_hooks = {}
     changed = False
+    first_removed: dict[str, int] = {}
     for ev_name, groups in hooks.items():
         if not isinstance(groups, list):
             out_hooks[ev_name] = groups
@@ -163,20 +166,33 @@ def _strip_codex_entries(doc: dict, *, remove_v1: bool, remove_v3: bool) -> tupl
                 new_groups.append(grp)
                 continue
             kept = []
+            removed_here = False
             for entry in grp["hooks"]:
                 if (remove_v3 and _is_v3_entry(entry)) or (remove_v1 and _is_v1_entry(entry)):
                     changed = True
+                    removed_here = True
                 else:
                     kept.append(entry)
+            if removed_here and ev_name not in first_removed:
+                first_removed[ev_name] = len(new_groups)
             if kept:
                 new_groups.append({**grp, "hooks": kept})
         if new_groups:
             out_hooks[ev_name] = new_groups
-    return ({**doc, "hooks": out_hooks} if out_hooks or not remove_v3 else {k: v for k, v in doc.items() if k != "hooks"}), changed
+    return (
+        ({**doc, "hooks": out_hooks} if out_hooks or not remove_v3 else {k: v for k, v in doc.items() if k != "hooks"}),
+        changed,
+        first_removed,
+    )
+
+
+def _strip_codex_entries(doc: dict, *, remove_v1: bool, remove_v3: bool) -> tuple[dict, bool]:
+    cleaned, changed, _ = _strip_codex_entries_with_positions(doc, remove_v1=remove_v1, remove_v3=remove_v3)
+    return cleaned, changed
 
 
 def _build_codex_hooks(existing: dict, python_exe: str, hook_cli: Path) -> dict:
-    cleaned, _ = _strip_codex_entries(existing, remove_v1=True, remove_v3=True)
+    cleaned, _, first_removed = _strip_codex_entries_with_positions(existing, remove_v1=True, remove_v3=True)
     hooks = dict(cleaned.get("hooks", {})) if isinstance(cleaned.get("hooks"), dict) else {}
     py_q = shlex.quote(python_exe)
     cli_q = shlex.quote(str(hook_cli))
@@ -189,10 +205,19 @@ def _build_codex_hooks(existing: dict, python_exe: str, hook_cli: Path) -> dict:
             "timeout": timeout,
         }
 
-    hooks.setdefault("UserPromptSubmit", []).append({"matcher": ".*", "hooks": [entry("user-prompt-submit", 5)]})
-    hooks.setdefault("PreToolUse", []).append({"matcher": "Bash|apply_patch", "hooks": [entry("pre-tool-use", 5)]})
-    hooks.setdefault("PostToolUse", []).append({"matcher": "Bash|apply_patch", "hooks": [entry("post-tool-use", 10)]})
-    hooks.setdefault("Stop", []).append({"hooks": [entry("stop", 30)]})
+    def place(ev_name: str, group: dict) -> None:
+        arr = list(hooks.get(ev_name, []))
+        idx = first_removed.get(ev_name)
+        if idx is not None and 0 <= idx <= len(arr):
+            arr.insert(idx, group)
+        else:
+            arr.append(group)
+        hooks[ev_name] = arr
+
+    place("UserPromptSubmit", {"matcher": ".*", "hooks": [entry("user-prompt-submit", 5)]})
+    place("PreToolUse", {"matcher": "Bash|apply_patch", "hooks": [entry("pre-tool-use", 5)]})
+    place("PostToolUse", {"matcher": "Bash|apply_patch", "hooks": [entry("post-tool-use", 10)]})
+    place("Stop", {"hooks": [entry("stop", 30)]})
     return {**cleaned, "hooks": hooks}
 
 

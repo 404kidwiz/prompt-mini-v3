@@ -437,6 +437,74 @@ class TestReleaseV3Installer(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(hooks_file.read_bytes(), orig_bytes)
 
+    def test_codex_inplace_v1_replacement_preserves_indices(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp) / "codex_idx"
+            profile.mkdir()
+            hooks_file = profile / "hooks.json"
+            original = {
+                "hooks": {
+                    "UserPromptSubmit": [
+                        {
+                            "matcher": ".*",
+                            "hooks": [{"type": "command", "command": "python3 /old/evaluate-prompt.py", "description": "prompt-mini"}],
+                        },
+                        {"hooks": [{"type": "command", "command": "node /opt/openrig/activity-relay.cjs", "timeout": 5}]},
+                        {"hooks": [{"type": "command", "command": "'/opt/sr/skillrouter-hint' codex", "timeout": 5}]},
+                    ],
+                    "PreToolUse": [
+                        {"matcher": "Bash|apply_patch", "hooks": [{"type": "command", "command": "'/opt/sr/skillrouter-hint' codex gate", "timeout": 5}]},
+                    ],
+                    "PostToolUse": [
+                        {"matcher": "Bash|apply_patch", "hooks": [{"type": "command", "command": "'/opt/sr/skillrouter-hint' codex tool", "timeout": 5}]},
+                    ],
+                    "Stop": [
+                        {"hooks": [{"type": "command", "command": "node /opt/openrig/activity-relay.cjs", "timeout": 5}]},
+                        {"hooks": [{"type": "command", "command": "'/opt/sr/skillrouter-hint' codex stop", "timeout": 5}]},
+                    ],
+                }
+            }
+            orig_bytes = (json.dumps(original, indent=2) + "\n").encode("utf-8")
+            hooks_file.write_bytes(orig_bytes)
+
+            def cmds(doc: dict, ev: str) -> list[str]:
+                return [g["hooks"][0]["command"] for g in doc["hooks"][ev]]
+
+            rc, out, _ = run_cli(INSTALLER, ["install", "--target", "codex", "--profile", str(profile), "--apply"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(json.loads(out)["changed"])
+
+            updated = json.loads(hooks_file.read_text(encoding="utf-8"))
+            ups = cmds(updated, "UserPromptSubmit")
+            self.assertIn("hook_cli.py", ups[0])
+            self.assertIn("activity-relay.cjs", ups[1])
+            self.assertIn("skillrouter-hint", ups[2])
+
+            pre = cmds(updated, "PreToolUse")
+            self.assertIn("skillrouter-hint", pre[0])
+            self.assertIn("hook_cli.py", pre[1])
+
+            post = cmds(updated, "PostToolUse")
+            self.assertIn("skillrouter-hint", post[0])
+            self.assertIn("hook_cli.py", post[1])
+
+            stop = cmds(updated, "Stop")
+            self.assertIn("activity-relay.cjs", stop[0])
+            self.assertIn("skillrouter-hint", stop[1])
+            self.assertIn("hook_cli.py", stop[2])
+
+            # Idempotent reinstall preserves exact same indices
+            rc, out, _ = run_cli(INSTALLER, ["install", "--target", "codex", "--profile", str(profile), "--apply"])
+            self.assertEqual(rc, 0)
+            self.assertFalse(json.loads(out)["changed"])
+            self.assertEqual(cmds(json.loads(hooks_file.read_text(encoding="utf-8")), "UserPromptSubmit"), ups)
+
+            # Rollback restores byte-exact original hooks.json
+            rc, out, _ = run_cli(INSTALLER, ["rollback", "--target", "codex", "--profile", str(profile), "--apply"])
+            self.assertEqual(rc, 0)
+            self.assertEqual(json.loads(out)["note"], "exact_backup_restored")
+            self.assertEqual(hooks_file.read_bytes(), orig_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()
