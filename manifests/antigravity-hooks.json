@@ -1,0 +1,42 @@
+{
+  "prompt-mini-v3": {
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "python3 -B ./prompt-mini-v3/core/hook_cli.py --host antigravity pre-invocation",
+        "timeout": 5
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B ./prompt-mini-v3/core/hook_cli.py --host antigravity pre-tool-use",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "edit_file|write_file|write_to_file|replace_file_content|multi_replace_file_content|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B ./prompt-mini-v3/core/hook_cli.py --host antigravity post-tool-use",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "python3 -B ./prompt-mini-v3/core/hook_cli.py --host antigravity stop",
+            "timeout": 30
+      }
+    ]
+  }
+}

@@ -1,0 +1,55 @@
+{
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "matcher": ".*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${CODEX_HOME}/plugins/prompt-mini-v3/core/hook_cli.py\" --host codex user-prompt-submit",
+            "description": "prompt-mini-v3",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "matcher": "Bash|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${CODEX_HOME}/plugins/prompt-mini-v3/core/hook_cli.py\" --host codex pre-tool-use",
+            "description": "prompt-mini-v3",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash|apply_patch",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${CODEX_HOME}/plugins/prompt-mini-v3/core/hook_cli.py\" --host codex post-tool-use",
+            "description": "prompt-mini-v3",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -B \"${CODEX_HOME}/plugins/prompt-mini-v3/core/hook_cli.py\" --host codex stop",
+            "description": "prompt-mini-v3",
+            "timeout": 30
+          }
+        ]
+      }
+    ]
+  }
+}
