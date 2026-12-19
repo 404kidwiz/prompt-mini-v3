@@ -8,6 +8,11 @@ from typing import BinaryIO, Iterator
 from html.parser import HTMLParser
 from pathlib import Path
 
+if __package__:
+    from . import binary_assets
+else:
+    import binary_assets
+
 LIMIT = 1024 * 1024
 EXEC_TOKENS = re.compile(r"(?:^|[(\s])(?:sh|bash|zsh|python\d*|node|source|eval|exec|env|xargs|chmod|sudo)\b|(?:^|\s)\.\s+|\$\(|\bimport\b|\brunpy\b", re.I)
 
@@ -175,6 +180,15 @@ def check_static_file(ws: Path, rel: str) -> str | None:
     p = ws / rel
     suf = p.suffix.lower()
     try:
+        if p.name.lower().endswith(".tar.gz"):
+            suf = ".tar.gz"
+        if suf in binary_assets.FORMATS:
+            with _workspace_file(ws, rel) as fh:
+                try:
+                    binary_assets.validate(fh, suf)
+                except Exception as exc:
+                    return f"STATIC CHECK FAILED ({rel}): invalid {suf} asset: {exc}"
+            return None
         if suf in _MEDIA:
             with _workspace_file(ws, rel) as fh:
                 if not _media_matches(fh, suf):

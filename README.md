@@ -2,13 +2,13 @@
 
 # Prompt Mini v3.1 — Execution Guard
 
-**v3.1.2** · **MIT License** · **Agent Plugins 1.1** · **Python 3.10+ stdlib only** · **Zero external dependencies**
+**v3.1.3** · **MIT License** · **Agent Plugins 1.1** · **Python 3.10+** · **Optional compressed-format decoders**
 
-[Download v3.1.2](https://github.com/404kidwiz/prompt-mini-v3/releases/tag/v3.1.2) · [Install or upgrade](INSTALL.md)
+[Download v3.1.3](https://github.com/404kidwiz/prompt-mini-v3/releases/tag/v3.1.3) · [Install or upgrade](INSTALL.md)
 
 Prompt Mini checks coding-agent work against your instructions. It enforces read-only and tool restrictions, checks edited files and reports issues through the hooks each host supports.
 
-**New in v3.1.2** — Supported images and videos receive format checks without being decoded as UTF-8. Prompt Mini still hashes every byte to detect changes. The shared execution guard also recognizes a forbidden filename followed by sentence punctuation.
+**New in v3.1.3** — Prompt Mini now checks Blender scenes, fonts and archives through its workspace file guard. The verifier keeps full-file hashing, execution restrictions and the existing text and media checks. [See format requirements](#binary-assets).
 
 ---
 
@@ -49,13 +49,28 @@ flowchart LR
 
 The verifier inspects the format of JPEG, PNG/APNG, GIF, WebP, AVIF, HEIC/HEIF, MP4/M4V, MOV, WebM, MKV and AVI files through the same workspace-relative, no-symlink regular-file reader. A recognized extension alone never grants a pass. Checks read bounded header, trailer or container metadata without launching a decoder or following external references. A pass identifies a format and does not certify playback, file integrity or safety for execution.
 
-All other files, including SVG, archives and unknown binary types, still go through the 1 MiB, NUL-free UTF-8 text guard. Workspace comparisons still hash every byte of media in chunks so read-only and no-tools restrictions cover changes anywhere in a file.
+### Binary assets
+
+The verifier opens a workspace-relative regular file without following symlinks. It reads the pinned file descriptor. It never starts Blender, installs fonts, executes members, extracts an archive or fetches linked resources. A suffix only selects a validator.
+
+| Format | What is checked |
+| --- | --- |
+| Blender .blend | Legacy and Blender 5 headers, block lengths, GLOB, DNA1 and terminal ENDB. Raw, gzip and Zstandard streams are supported. Zstandard needs Python 3.14+ with compression.zstd or the optional backports.zstd package. The decoder window is limited to 8 MiB. |
+| TTF, OTF, WOFF | Table ranges, required tables, outline family, head magic and table checksums. Native fonts also require a valid whole-file checksum. |
+| WOFF2 | Bounded Brotli decompression, directory and transform sizes, required tables and head magic. Requires optional Brotli 1.2+. WOFF2 has no per-table CRC. |
+| Classic ZIP | Central and local header agreement, member paths and types, stored or deflated streams, decoded sizes and CRCs. Encrypted, multipart, ZIP64 and unsupported extra records are rejected. |
+| TAR, TGZ, TAR.GZ | USTAR headers, checksums, member sizes, padding, end blocks and gzip integrity where applicable. Only ordinary files, directories and limited PAX timestamp metadata are accepted. |
+
+The file and expanded data limits are 512 MiB per asset. Fonts have a 32 MiB input limit and 64 MiB expansion limit. Archives allow up to 10,000 records with bounded names and metadata. Unsafe paths, duplicate names after case and Unicode normalization, links and special members fail verification. Nested files remain opaque. A structural pass is not a malware scan, proof of authorship or permission to run a file. Verify release checksums separately.
+
+Missing required decoders and unsupported variants of recognized formats produce a finding. All other files, including SVG and unrecognized binary types, retain the 1 MiB, NUL-free UTF-8 text check. Workspace comparisons still hash every byte, including compressed data and bytes beyond the first MiB, for read-only and no-tools enforcement.
 
 ### Package Layout
 
 | Path | Purpose |
 | --- | --- |
 | [`core/gate.py`](core/gate.py) | Unicode-safe deterministic classifier (`no_tools`, `read_only`, `strict_format`, `no_exec`, `routine`, `workspace`) and factual runtime discovery (test runner + Chrome path). Emits `""` on routine and plain coding turns. |
+| [`core/binary_assets.py`](core/binary_assets.py) | Bounded structural validation for scenes, fonts and archives. |
 | [`core/verifier_engine.py`](core/verifier_engine.py) | Safe static checks (`O_NOFOLLOW`, strict JSON duplicate-key + `parse_constant`, CSV rectangularity, `BalancedHTML`, `py_compile`), Chrome DOM smoke checks, auto-discovered test runner, and segment-safe `is_forbidden_execution()`. |
 | [`core/hook_cli.py`](core/hook_cli.py) | Crash-safe cross-host CLI (`--host ap11\|codex\|claude\|antigravity\|cursor\|gemini\|hermes`). Handles Antigravity PascalCase `args["Path"]`, `READ_ONLY_TOOLS` allow-list, Codex/Hermes `apply_patch`/`patch` headers and replace-mode `path`, `filePath`/`target_file`/`absolute_path`/`workspace_roots`/`conversation_id`, multimodal Hermes `extra.user_message`, trailing punctuation stripping for `no_exec_targets`, valid silent JSON fallbacks (`{}` for Hermes, `{"continue": true}` for Cursor `beforeSubmitPrompt`), `.disabled` / `PROMPT_MINI_V3_DISABLED=1`, and `MAX_STOP_BLOCKS = 2`. |
 | [`plugin.json`](plugin.json) + [`hooks.json`](hooks.json) | Portable **Agent Plugins 1.1** bundle (`additional_context`, `decision: "deny"\|"allow"`, `Stop` `decision: "continue"`). |

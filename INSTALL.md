@@ -1,19 +1,25 @@
-# Installing Prompt Mini v3.1.2 Execution Guard
+# Installing Prompt Mini v3.1.3 Execution Guard
 
 `install_v3.py` **requires an explicit `--profile <DIR>`** and runs in **dry-run preview mode by default** unless you pass `--apply`. It never modifies global directories unless you explicitly point `--profile` at them.
 
 ## Verify the download
 
-Download [the installer ZIP](https://github.com/404kidwiz/prompt-mini-v3/releases/download/v3.1.2/prompt-mini-3.1.2-local.zip) and [its SHA-256 file](https://github.com/404kidwiz/prompt-mini-v3/releases/download/v3.1.2/prompt-mini-3.1.2-local.zip.sha256) into the same directory. From that directory, run the following commands. Stop if either checksum check fails.
+Download [the installer ZIP](https://github.com/404kidwiz/prompt-mini-v3/releases/download/v3.1.3/prompt-mini-3.1.3-local.zip) and [its SHA-256 file](https://github.com/404kidwiz/prompt-mini-v3/releases/download/v3.1.3/prompt-mini-3.1.3-local.zip.sha256) into the same directory. From that directory, run the following commands. Stop if either checksum check fails.
 
 ```sh
-shasum -a 256 -c prompt-mini-3.1.2-local.zip.sha256 &&
-  unzip prompt-mini-3.1.2-local.zip &&
-  cd prompt-mini-3.1.2-local &&
+shasum -a 256 -c prompt-mini-3.1.3-local.zip.sha256 &&
+  unzip prompt-mini-3.1.3-local.zip &&
+  cd prompt-mini-3.1.3-local &&
   shasum -a 256 -c SHA256SUMS
 ```
 
 Run the installer from the extracted directory or the repository root using Python 3.10 or later. For upgrades, use the same target, profile and skill options as the original installation. Preview the proposed writes first. The installer preserves an existing `backup.json`. The rollback command restores the initial configuration, so keep the previous release if you need to reinstall its code.
+
+### Decoder requirements
+
+Use Python 3.14+ with `compression.zstd` for current Blender scenes. The base installer still runs on Python 3.10+. On Python 3.10–3.13, install `backports.zstd` in the hook interpreter to check Zstandard scenes. WOFF2 requires `Brotli>=1.2` with bounded streaming support. Raw and gzip scenes, TTF, OTF, WOFF, ZIP, TAR, TGZ and TAR.GZ require only the standard library.
+
+The installer does not download packages. Choose a trusted interpreter with the needed codecs using `--python` for configured hosts. For the portable bundle check the interpreter used by its host. If a required decoder is missing, the verifier reports the affected asset. All other guards remain active. [Supported formats and size limits](README.md#binary-assets).
 
 ## Host Support Matrix
 

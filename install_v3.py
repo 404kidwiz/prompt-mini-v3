@@ -47,7 +47,7 @@ import sys
 import tempfile
 
 PKG_ROOT = Path(__file__).resolve().parent
-CORE_FILES = ("gate.py", "verifier_engine.py", "hook_cli.py")
+CORE_FILES = ("gate.py", "binary_assets.py", "verifier_engine.py", "hook_cli.py")
 SKILL_REL = Path("skills/prompt-mini-v3/SKILL.md")
 HOOK_TAG = "prompt-mini-v3"
 LEGACY_AGY_KEY = "prompt-mini"
@@ -720,6 +720,8 @@ def _stage_ap11(plugin_dir: Path, apply: bool) -> dict:
     sums = "\n".join(f"{_sha256(data)}  {rel}" for rel, data in sorted(files.items())) + "\n"
     files["SHA256SUMS"] = sums.encode("utf-8")
 
+    for rel in files:
+        _reject_symlink_chain(plugin_dir / rel, plugin_dir)
     pending = [rel for rel, data in sorted(files.items()) if not (plugin_dir / rel).is_file() or (plugin_dir / rel).read_bytes() != data]
     if apply and pending:
         for rel, data in sorted(files.items()):
@@ -789,6 +791,7 @@ def cmd_install(
     for name in CORE_FILES:
         src = PKG_ROOT / "core" / name
         dst = p["core"] / name
+        _reject_symlink(dst)
         data = src.read_bytes()
         if not dst.is_file() or dst.read_bytes() != data:
             file_plan[dst] = data

@@ -39,7 +39,7 @@ def run_cli(script: Path, args: list[str], stdin: str | dict | None = None, *, e
 class TestReleaseV3Core(unittest.TestCase):
     def test_manifests_and_narrowed_antigravity_matcher(self):
         plugin = json.loads((REL_DIR / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "3.1.2")
+        self.assertEqual(plugin["version"], "3.1.3")
         self.assertEqual(plugin["hooks"], "hooks.json")
 
         ap11 = json.loads((REL_DIR / "hooks.json").read_text(encoding="utf-8"))
@@ -364,6 +364,23 @@ class TestMediaVerification(unittest.TestCase):
 
 
 class TestReleaseV3Installer(unittest.TestCase):
+    def test_asset_helper_on_every_target_and_symlink_refusal(self):
+        for target in ("codex", "claude", "antigravity", "cursor", "opencode", "gemini", "hermes", "ap11"):
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                profile = Path(tmp) / "agent"
+                root = profile / "plugins" if target in ("codex", "claude") else profile
+                helper = root / "prompt-mini-v3/core/binary_assets.py"
+                helper.parent.mkdir(parents=True)
+                helper.symlink_to(CORE_DIR / "binary_assets.py")
+                args = ["install", "--target", target, "--profile", str(profile), "--apply"]
+                rc, _, _ = run_cli(INSTALLER, args)
+                self.assertNotEqual(rc, 0)
+                self.assertTrue(helper.is_symlink())
+                helper.unlink()
+                rc, _, err = run_cli(INSTALLER, args)
+                self.assertEqual(rc, 0, err)
+                self.assertEqual(helper.read_bytes(), (CORE_DIR / helper.name).read_bytes())
+
     def test_hermes_status_with_quoted_profile(self):
         with tempfile.TemporaryDirectory() as tmp:
             profile = Path(tmp) / "Studio team's profile"

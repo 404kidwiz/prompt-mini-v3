@@ -23,6 +23,7 @@ MANIFEST_FILES = (
     "INSTALL.md",
     "README.md",
     "build_dist.py",
+    "core/binary_assets.py",
     "core/gate.py",
     "core/hook_cli.py",
     "core/verifier_engine.py",
@@ -32,6 +33,7 @@ MANIFEST_FILES = (
     "manifests/codex-hooks.json",
     "plugin.json",
     "skills/prompt-mini-v3/SKILL.md",
+    "tests/test_assets.py",
     "tests/test_release_v3.py",
 )
 EXEC_FILES = frozenset(
