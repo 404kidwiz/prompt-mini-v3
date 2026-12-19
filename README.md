@@ -2,11 +2,13 @@
 
 # Prompt Mini v3.1 — Execution Guard
 
-**v3.1.1** · **MIT License** · **Agent Plugins 1.1** · **Python 3.10+ stdlib only** · **Zero external dependencies**
+**v3.1.2** · **MIT License** · **Agent Plugins 1.1** · **Python 3.10+ stdlib only** · **Zero external dependencies**
 
-> **Stop rewriting prompts on Turn 0. Guard execution deterministically instead.**
+[Download v3.1.2](https://github.com/404kidwiz/prompt-mini-v3/releases/tag/v3.1.2) · [Install or upgrade](INSTALL.md)
 
-Prompt Mini v3.1 is a zero-Turn-0-prose Execution Guard for AI coding agents. It leaves ordinary prompts completely untouched (`0` bytes injected) and fires mechanical checks only where frontier models actually slip: strict tool/format locks, read-only and forbidden-execution gates, factual runtime discovery, immediate post-edit syntax/JSON checks, and capped `Stop`-gate verification.
+Prompt Mini checks coding-agent work against your instructions. It enforces read-only and tool restrictions, checks edited files and reports issues through the hooks each host supports.
+
+**New in v3.1.2** — Supported images and videos receive format checks without being decoded as UTF-8. Prompt Mini still hashes every byte to detect changes. The shared execution guard also recognizes a forbidden filename followed by sentence punctuation.
 
 ---
 
@@ -43,6 +45,12 @@ flowchart LR
     F --> S["Stop Gate (max 2 retries)"]
 ```
 
+### Static media checks
+
+The verifier inspects the format of JPEG, PNG/APNG, GIF, WebP, AVIF, HEIC/HEIF, MP4/M4V, MOV, WebM, MKV and AVI files through the same workspace-relative, no-symlink regular-file reader. A recognized extension alone never grants a pass. Checks read bounded header, trailer or container metadata without launching a decoder or following external references. A pass identifies a format and does not certify playback, file integrity or safety for execution.
+
+All other files, including SVG, archives and unknown binary types, still go through the 1 MiB, NUL-free UTF-8 text guard. Workspace comparisons still hash every byte of media in chunks so read-only and no-tools restrictions cover changes anywhere in a file.
+
 ### Package Layout
 
 | Path | Purpose |
@@ -56,7 +64,7 @@ flowchart LR
 | [`skills/prompt-mini-v3/SKILL.md`](skills/prompt-mini-v3/SKILL.md) | Concise `122`-word opt-in manual skill. |
 | [`install_v3.py`](install_v3.py) | Dry-run-by-default, reversible installer (`codex`, `antigravity`, `claude`, `cursor`, `gemini`, `opencode`, `hermes`, `ap11`) with in-place legacy v1 cleanup/disable, unrelated-hook preservation, symlink-chain refusal (`--skills-dir` / `--no-skill`), stable `python3` detection, surgical line-preserving YAML updates for Hermes, zero-touch `disable`/`enable`, and byte-exact `backup.json` rollback. |
 | [`build_dist.py`](build_dist.py) | Deterministic local packager (`ZIP_STORED`, fixed timestamp, Unix perms, internal `SHA256SUMS`, atomic writes). |
-| [`tests/test_release_v3.py`](tests/test_release_v3.py) | Unit, schema, Antigravity `args.Path`, Codex `apply_patch`, Cursor/Gemini/Hermes wire-format, multi-host install/status/rollback, disable-marker, and symlink-refusal lifecycle tests (`11/11 OK`). |
+| [`tests/test_release_v3.py`](tests/test_release_v3.py) | Unit, schema, Antigravity `args.Path`, Codex `apply_patch`, Cursor/Gemini/Hermes wire-format, multi-host install/status/rollback, disable-marker, and symlink-refusal lifecycle tests. |
 
 ---
 
@@ -139,7 +147,7 @@ python3 -B install_v3.py rollback --target codex --profile ~/.codex --apply
 ## Testing & Deterministic Packaging
 
 ```bash
-# Run unit, wire-format, matcher, symlink, and rollback tests (8/8 OK):
+# Run unit, media, wire-format, matcher, symlink, and rollback tests:
 python3 -B -m unittest discover -s tests -v
 
 # Build a reproducible local zip archive + SHA-256:

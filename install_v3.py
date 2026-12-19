@@ -676,11 +676,22 @@ def _update_hermes_yaml(
 def _hermes_hooks_registered(config_path: Path) -> bool:
     if not config_path.is_file() or config_path.is_symlink():
         return False
-    text = config_path.read_text(encoding="utf-8")
-    return (
-        f"{HOOK_TAG}/core/hook_cli.py --host hermes user-prompt-submit" in text
-        and f"{HOOK_TAG}/core/hook_cli.py --host hermes pre-tool-use" in text
-    )
+    # Decode the scalar and shell quoting emitted by _update_hermes_yaml.
+    # Comparing tokens keeps paths with spaces and apostrophes unambiguous.
+    cli = str(config_path.parent / HOOK_TAG / "core" / "hook_cli.py")
+    required = {"user-prompt-submit", "pre-tool-use"}
+    for line in config_path.read_text(encoding="utf-8").splitlines():
+        match = re.match(r"^\s+(?:-\s+)?command:\s+(.+)$", line)
+        if not match or HOOK_TAG not in line:
+            continue
+        value = match.group(1)
+        try:
+            args = shlex.split(json.loads(value) if value.startswith('"') else value)
+        except ValueError:
+            continue
+        if len(args) == 6 and args[1:5] == ["-B", cli, "--host", "hermes"]:
+            required.discard(args[5])
+    return not required
 
 
 def _load_existing_json_config(cfg_path: Path) -> tuple[bytes | None, dict]:

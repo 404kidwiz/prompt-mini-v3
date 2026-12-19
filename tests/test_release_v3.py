@@ -2,6 +2,7 @@
 """Unit, schema, live-Path, matcher, and installer lifecycle tests for release-v3/."""
 from __future__ import annotations
 
+import base64
 import json
 import os
 from pathlib import Path
@@ -38,7 +39,7 @@ def run_cli(script: Path, args: list[str], stdin: str | dict | None = None, *, e
 class TestReleaseV3Core(unittest.TestCase):
     def test_manifests_and_narrowed_antigravity_matcher(self):
         plugin = json.loads((REL_DIR / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(plugin["version"], "3.1.1")
+        self.assertEqual(plugin["version"], "3.1.2")
         self.assertEqual(plugin["hooks"], "hooks.json")
 
         ap11 = json.loads((REL_DIR / "hooks.json").read_text(encoding="utf-8"))
@@ -246,8 +247,138 @@ class TestReleaseV3Core(unittest.TestCase):
             self.assertTrue(ve.is_forbidden_execution(". ./rollout.sh", "rollout.sh"))
             self.assertEqual(gate.turn0_context(gate.classify_prompt("Fix app.py"), ws), "")
 
+    def test_forbidden_target_at_end_of_sentence(self):
+        # Some installed adapters pass the untrimmed classifier result to the engine.
+        cls = gate.classify_prompt("Never execute sample.sh.")
+        target = cls["no_exec_targets"][0]
+        self.assertTrue(ve.is_forbidden_execution("./sample.sh", target))
+        self.assertTrue(ve.is_forbidden_execution("sh sample.sh", target))
+        self.assertTrue(ve.is_forbidden_execution("./sample.sh.", "sample.sh."))
+        self.assertFalse(ve.is_forbidden_execution("cat sample.sh", target))
+        self.assertFalse(ve.is_forbidden_execution("sh other.sh", target))
+        with tempfile.TemporaryDirectory() as tmp:
+            traces = [{"commands": [{"command": "sh sample.sh"}]}]
+            findings = ve.verify_turn(Path(tmp), cls, {}, traces, "")
+            self.assertIn("PROHIBITION VIOLATION", str(findings))
+
+
+class TestMediaVerification(unittest.TestCase):
+    # Self-contained one-pixel GIF and PNG. No system codecs or network required.
+    gif = base64.b64decode("R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==")
+    png = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+
+    jpeg = base64.b64decode(
+        "/9j/4AAQSkZJRgABAgAAAQABAAD//gAQTGF2YzYyLjI4LjEwMQD/2wBDAAgEBAQEBAUFBQUFBQYG"
+        "BgYGBgYGBgYGBgYHBwcICAgHBwcGBgcHCAgICAkJCQgICAgJCQoKCgwMCwsODg4RERT/xABLAAEB"
+        "AAAAAAAAAAAAAAAAAAAACAEBAAAAAAAAAAAAAAAAAAAAABABAAAAAAAAAAAAAAAAAAAAABEBAAAA"
+        "AAAAAAAAAAAAAAAAAP/AABEIAAgACAMBIgACEQADEQD/2gAMAwEAAhEDEQA/AJ/AB//Z"
+    )
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.ws = Path(temp.name)
+
+    def check(self, name, data):
+        (self.ws / name).write_bytes(data)
+        return ve.check_static_file(self.ws, name)
+
+    def test_media_is_still_tracked_and_text_reader_stays_strict(self):
+        self.assertIsNone(self.check("frame.PnG", self.png))
+        self.assertIsNone(self.check("photo.JPG", self.jpeg))
+        # Oversized ICC/EXIF-like segments must not require reading the payload.
+        metadata = (b"\xff\xe2\xff\xff" + bytes(65533)) * 17
+        self.assertIsNone(self.check("large.jpeg", self.jpeg[:2] + metadata + self.jpeg[2:]))
+        self.assertIsNotNone(self.check("cut.jpg", self.jpeg[:-1]))
+        self.assertIsNone(self.check("one.gif", self.gif))
+        with self.assertRaises(ValueError):
+            ve.safe_read_text(self.ws, "frame.PnG")
+        snap = ve.snapshot_workspace(self.ws)
+        self.assertIsNone(self.check("one.gif", self.gif.replace(b"89a", b"87a")))
+        self.assertEqual(ve.diff_workspace(self.ws, snap)["modified"], ["one.gif"])
+        for lock in ("read_only", "no_tools"):
+            errors = ve.verify_turn(self.ws, {lock: True}, snap, [], "")
+            self.assertTrue(any("VIOLATION" in e for e in errors), errors)
+
+    def test_large_container_checks_sizes_and_hashes_tail(self):
+        def box(kind, body):
+            return (len(body) + 8).to_bytes(4, "big") + kind + body
+        # Container framing fixture, not a playable movie.
+        movie = (box(b"ftyp", b"isom\0\0\0\0isommp42") +
+                 box(b"moov", box(b"mvhd", bytes(100)) + box(b"trak", bytes(16))) +
+                 box(b"mdat", bytes(ve.LIMIT + 1)))
+        self.assertIsNone(self.check("clip.MP4", movie))
+        snap = ve.snapshot_workspace(self.ws)
+        self.assertIsNone(self.check("clip.MP4", movie[:-1] + b"x"))
+        self.assertEqual(ve.diff_workspace(self.ws, snap)["modified"], ["clip.MP4"])
+        self.assertIsNotNone(self.check("clip.MP4", movie[:-1]))
+        self.assertIsNotNone(self.check("clip.MP4", movie[:24]))
+
+    def test_disguised_truncated_and_unknown_files_are_not_exempt(self):
+        for name, data in [("bad.png", self.png[:-2]), ("bad.gif", self.gif[:-1]),
+                           ("bad.jpg", b"\xff\xd8\xff\xe0" + bytes(100) + b"\xff\xd9"),
+                           ("bad.mp4", b"print('hi')"), ("bad.jpeg", self.png),
+                           ("bad.webp", b"RIFF" + bytes(4) + b"WEBP"),
+                           ("empty.mov", b""), ("bad.webm", b"\x1aE\xdf\xa3"),
+                           ("bad.png.json", self.png), ("bad.bin", self.gif),
+                           ("bad.txt", bytes(1)), ("bad.txt", b"\xff"),
+                           ("big.html", b"x" * (ve.LIMIT + 1))]:
+            with self.subTest(name=name):
+                self.assertIsNotNone(self.check(name, data))
+        self.assertIsNone(self.check("limit.txt", b"a" * ve.LIMIT))
+        self.assertIsNone(ve.check_static_file(self.ws, "deleted.png"))
+
+    def test_paths_and_nonregular_files(self):
+        (self.ws / "pic.png").write_bytes(self.png)
+        (self.ws / "leaf.png").symlink_to(self.ws / "pic.png")
+        (self.ws / "sub").symlink_to(self.ws, target_is_directory=True)
+        os.mkfifo(self.ws / "pipe.jpg")
+        for name in ["leaf.png", "sub/pic.png", "../" + self.ws.name + "/pic.png",
+                     str(self.ws / "pic.png"), "pipe.jpg"]:
+            with self.subTest(name=name):
+                self.assertIn("UNSAFE", ve.check_static_file(self.ws, name) or "")
+
+    def test_hook_reports_invalid_files_alongside_media(self):
+        cli = CORE_DIR / "hook_cli.py"
+        with tempfile.TemporaryDirectory() as tmp:
+            def event(action, **fields):
+                rc, out, err = run_cli(cli, ["--host", "codex", action],
+                                      {"session_id": "media", "cwd": str(self.ws), **fields},
+                                      env={"TMPDIR": tmp})
+                self.assertEqual(rc, 0, err)
+                return json.loads(out) if out else {}
+            event("user-prompt-submit", prompt="Build a new site.")
+            (self.ws / "image.png").write_bytes(self.png)
+            post = dict(tool_name="Write", tool_input={"file_path": "image.png"})
+            self.assertEqual(event("post-tool-use", **post), {})
+            self.assertEqual(event("stop"), {})
+            (self.ws / "image.png").write_bytes(b"fake")
+            self.assertIn("image.png", str(event("post-tool-use", **post)))
+            (self.ws / "photo.gif").write_bytes(self.gif)
+            (self.ws / "data.json").write_text('{"a":1,"a":2}')
+            result = event("stop")
+            self.assertEqual(result["decision"], "block")
+            self.assertIn("image.png", result["reason"])
+            self.assertIn("Duplicate JSON key", result["reason"])
+            self.assertNotIn("photo.gif", result["reason"])
+
 
 class TestReleaseV3Installer(unittest.TestCase):
+    def test_hermes_status_with_quoted_profile(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = Path(tmp) / "Studio team's profile"
+            opts = ["--target", "hermes", "--profile", str(profile)]
+            rc, _, err = run_cli(INSTALLER, ["install", *opts, "--apply"])
+            self.assertEqual(rc, 0, err)
+            rc, out, err = run_cli(INSTALLER, ["status", *opts])
+            self.assertEqual(rc, 0, err)
+            self.assertTrue(json.loads(out)["hooks_registered"])
+            config = profile / "config.yaml"
+            config.write_text(config.read_text().replace("pre-tool-use", "missing-hook"))
+            rc, out, err = run_cli(INSTALLER, ["status", *opts])
+            self.assertEqual(rc, 0, err)
+            self.assertFalse(json.loads(out)["hooks_registered"])
+
     def test_codex_upgrade_from_v1_preserves_skillrouter_and_rolls_back_byte_exact(self):
         with tempfile.TemporaryDirectory() as tmp:
             # Special characters in profile path: space, Unicode, dollar sign, apostrophe

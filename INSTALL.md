@@ -1,6 +1,19 @@
-# Installing Prompt Mini v3.1 Execution Guard
+# Installing Prompt Mini v3.1.2 Execution Guard
 
 `install_v3.py` **requires an explicit `--profile <DIR>`** and runs in **dry-run preview mode by default** unless you pass `--apply`. It never modifies global directories unless you explicitly point `--profile` at them.
+
+## Verify the download
+
+Download [the installer ZIP](https://github.com/404kidwiz/prompt-mini-v3/releases/download/v3.1.2/prompt-mini-3.1.2-local.zip) and [its SHA-256 file](https://github.com/404kidwiz/prompt-mini-v3/releases/download/v3.1.2/prompt-mini-3.1.2-local.zip.sha256) into the same directory. From that directory, run the following commands. Stop if either checksum check fails.
+
+```sh
+shasum -a 256 -c prompt-mini-3.1.2-local.zip.sha256 &&
+  unzip prompt-mini-3.1.2-local.zip &&
+  cd prompt-mini-3.1.2-local &&
+  shasum -a 256 -c SHA256SUMS
+```
+
+Run the installer from the extracted directory or the repository root using Python 3.10 or later. For upgrades, use the same target, profile and skill options as the original installation. Preview the proposed writes first. The installer preserves an existing `backup.json`. The rollback command restores the initial configuration, so keep the previous release if you need to reinstall its code.
 
 ## Host Support Matrix
 
@@ -21,27 +34,27 @@
 Preview (dry-run, no writes):
 
 ```sh
-python3 -B release-v3/install_v3.py install --target codex --profile /path/to/profile
+python3 -B install_v3.py install --target codex --profile /path/to/profile
 ```
 
 Apply installation:
 
 ```sh
-python3 -B release-v3/install_v3.py install --target codex --profile /path/to/profile --apply
+python3 -B install_v3.py install --target codex --profile /path/to/profile --apply
 ```
 
 Emergency disable / re-enable (touches `.disabled` marker only — never edits `hooks.json` trust):
 
 ```sh
-python3 -B release-v3/install_v3.py disable --target codex --profile /path/to/profile --apply
-python3 -B release-v3/install_v3.py enable  --target codex --profile /path/to/profile --apply
+python3 -B install_v3.py disable --target codex --profile /path/to/profile --apply
+python3 -B install_v3.py enable  --target codex --profile /path/to/profile --apply
 ```
 
 Status and exact rollback / uninstall:
 
 ```sh
-python3 -B release-v3/install_v3.py status   --target codex --profile /path/to/profile
-python3 -B release-v3/install_v3.py rollback --target codex --profile /path/to/profile --apply
+python3 -B install_v3.py status   --target codex --profile /path/to/profile
+python3 -B install_v3.py rollback --target codex --profile /path/to/profile --apply
 ```
 
 For Antigravity workspace hooks, pass `--target antigravity --profile /path/to/project/.agents`.
